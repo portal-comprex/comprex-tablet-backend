@@ -7,8 +7,8 @@
  *   LISTA_MOVIMENTACOES_ID, LISTA_MECANICOS_ID
  */
 const TZ = 'America/Sao_Paulo';
-const NOMES = { ocorrencias: 'ManutOcorrencias', pecas: 'ManutPecas', eventos: 'ManutEventos', mecanicos: 'Mecanicos', apontamentos: 'ManutApontamentos', itens: 'ManutItens' };
-const ENV_IDS = { ocorrencias: 'LISTA_MANUT_OCORRENCIAS_ID', pecas: 'LISTA_MANUT_PECAS_ID', eventos: 'LISTA_MANUT_EVENTOS_ID', mecanicos: 'LISTA_MECANICOS_ID', apontamentos: 'LISTA_MANUT_APONTAMENTOS_ID', itens: 'LISTA_MANUT_ITENS_ID' };
+const NOMES = { ocorrencias: 'ManutOcorrencias', pecas: 'ManutPecas', eventos: 'ManutEventos', mecanicos: 'Mecanicos', apontamentos: 'ManutApontamentos', itens: 'ManutItens', lancamentos: 'ParteDiariaLancamentos' };
+const ENV_IDS = { ocorrencias: 'LISTA_MANUT_OCORRENCIAS_ID', pecas: 'LISTA_MANUT_PECAS_ID', eventos: 'LISTA_MANUT_EVENTOS_ID', mecanicos: 'LISTA_MECANICOS_ID', apontamentos: 'LISTA_MANUT_APONTAMENTOS_ID', itens: 'LISTA_MANUT_ITENS_ID', lancamentos: 'LISTA_PARTE_DIARIA_LANC_ID' };
 const NOMES_MOVIMENTACOES = ['Movimentações', 'Movimentacoes', 'Movimentação', 'Movimentacao'];
 const ETAPAS_INICIAIS = ['Diagnóstico', 'Em manutenção', 'Aguardando peça', 'Serviço Téc Especializado'];
 const ETAPAS = ['Diagnóstico', 'Em manutenção', 'Aguardando peça', 'Reparo externo', 'Serviço Téc Especializado', 'Montagem/Testes'];
@@ -19,7 +19,8 @@ const OBRIGATORIAS = {
   eventos: ['Title', 'OcorrenciaId', 'Equipamento', 'Data', 'Responsavel', 'Realizado'],
   mecanicos: [],
   apontamentos: ['Title', 'OcorrenciaId', 'Mecanico', 'Matricula', 'Terceiro', 'Inicio', 'Fim'],
-  itens: []
+  itens: [],
+  lancamentos: ['Title']
 };
 
 function criar(deps) {
@@ -88,6 +89,7 @@ function criar(deps) {
     }
     const todos = OBRIGATORIAS[chave].concat(chave === 'ocorrencias'
       ? ['DataInicio', 'Prioridade', 'HoraEntrada', 'HoraSaida', 'HorimetroEntrada', 'HorimetroSaida', 'DataParada', 'HoraParada', 'HoraInicio', 'DestinoLiberacao', 'ContratoDestino', 'DataEnvioContrato', 'HoraEnvioContrato']
+      : chave === 'lancamentos' ? ['Data', 'Operador', 'Escala', 'NumOrdem', 'DescOrdem', 'NumCliente', 'HorimetroInicial', 'HorimetroFinal', 'HorasProgramadas', 'HorasHorimetro', 'HorasParada', 'Segmentos', 'Paradas', 'Observacoes', 'Inicio', 'Fim', 'LancadoEm']
       : chave === 'pecas' ? ['TipoPeca'] : chave === 'mecanicos' ? ['Matricula', 'Ativo'] : []);
     todos.forEach(function (L) { const c = achar(L); if (c) mapa[L] = c; });
     cache.cols[chave] = { mapa: mapa, obrig: OBRIGATORIAS[chave] };
@@ -96,7 +98,9 @@ function criar(deps) {
   function coagir(def, v) {
     if (v === undefined) return undefined;
     if (def && def.number) { if (v === '' || v === null) return null; return typeof v === 'number' ? v : Number(String(v).replace(',', '.')); }
+    if (def && def.dateTime && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v + 'T12:00:00Z';
     if (def && def.text && typeof v === 'number') return String(v);
+    if (def && def.text && def.text.allowMultipleLines === false && typeof v === 'string' && v.length > 255) return v.slice(0, 255);
     return v;
   }
   async function gravar(chave, campos) {
@@ -218,6 +222,29 @@ function criar(deps) {
   }
 
   function registrar(app) {
+    // ---- parte diária (lançamento do dia, feito pelo operador no tablet) ----
+    app.post('/api/parte-diaria/lancamento', auth(async function (req, res, sessao) {
+      const b = req.body || {};
+      const eq = txt(b.equipamento, 60).toUpperCase();
+      if (!eq) throw erro(400, 'Informe o equipamento.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.data || ''))) throw erro(400, 'Data inválida.');
+      const segs = Array.isArray(b.segmentos) ? b.segmentos : [];
+      if (!segs.length) throw erro(400, 'O lançamento não tem nenhum período.');
+      const num = function (v) { const n = typeof v === 'number' ? v : parseFloat(String(v == null ? '' : v).replace(/\./g, '').replace(',', '.')); return isFinite(n) ? n : null; };
+      const t = b.totais || {};
+      await criarItem('lancamentos', {
+        Title: eq, Data: b.data, Operador: txt(sessao.nome || b.operador, 120), Escala: txt(b.escala, 60),
+        NumOrdem: txt(b.numOrdem, 30), DescOrdem: txt(b.descOrdem, 200), NumCliente: txt(b.numCliente, 60),
+        HorimetroInicial: txt(b.horimetroInicial, 30), HorimetroFinal: txt(b.horimetroFinal, 30),
+        HorasProgramadas: String(num(t.programadas) === null ? '' : num(t.programadas).toFixed(2).replace('.', ',')),
+        HorasHorimetro: String(num(t.horimetro) === null ? '' : num(t.horimetro).toFixed(2).replace('.', ',')),
+        HorasParada: String(num(t.paradas) === null ? '' : num(t.paradas).toFixed(2).replace('.', ',')),
+        Segmentos: JSON.stringify(segs), Paradas: JSON.stringify(Array.isArray(b.paradas) ? b.paradas : []),
+        Observacoes: txt(b.observacoes, 1000), Inicio: txt(b.inicio, 40), Fim: txt(b.fim, 40), LancadoEm: new Date().toISOString()
+      });
+      res.json({ ok: true });
+    }));
+
     // ---- abrir parada ----
     app.post('/api/manutencao', auth(async function (req, res, sessao) {
       const b = req.body || {};
