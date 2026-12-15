@@ -1,0 +1,170 @@
+/**
+ * Checklist por modelo/tipo de equipamento + checklist do implemento vinculado.
+ *
+ * - GET  /api/checklist/perfis    -> perfis de checklist (da lista ItensChecklist, coluna "Perfil")
+ *                                    e os dados da Frota necessários para escolher o perfil.
+ * - POST /api/checklist/detalhes  -> grava o checklist completo (equipamento + implemento) na lista
+ *                                    ChecklistDetalhes (opcional — se a lista não existir, só avisa).
+ *
+ * O checklist "geral" (itens sem Perfil) continua sendo servido pelo caminho de sempre
+ * (/api/dados-iniciais e /api/checklist); este módulo não mexe nele.
+ */
+const NOMES = { itens: 'ItensChecklist', detalhes: 'ChecklistDetalhes' };
+const ENV_IDS = { itens: 'LISTA_ITENS_CHECKLIST_ID', detalhes: 'LISTA_CHECKLIST_DETALHES_ID' };
+
+function criar(deps) {
+  const { graphGet, graphPost, SITE_ID, exigirOperadorLogado } = deps;
+  const LISTA_FROTA_ID = deps.LISTA_FROTA_ID || process.env.LISTA_FROTA_ID;
+  const cache = { listas: null, ids: {}, cols: {} };
+
+  function norm(t) { return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase(); }
+  function erro(status, msg) { const e = new Error(msg); e.status = status; return e; }
+  function txt(v, max) { const t = String(v == null ? '' : v).trim(); return max && t.length > max ? t.slice(0, max - 1) + '…' : t; }
+
+  async function lerTudo(caminho) {
+    const todos = [];
+    while (caminho) {
+      const d = await graphGet(caminho);
+      (d.value || []).forEach(function (i) { todos.push(i); });
+      const prox = d['@odata.nextLink'];
+      caminho = prox ? prox.replace('https://graph.microsoft.com/v1.0', '') : null;
+    }
+    return todos;
+  }
+  async function idLista(chave, obrigatoria) {
+    if (cache.ids[chave] !== undefined) return cache.ids[chave];
+    let id = process.env[ENV_IDS[chave]] || null;
+    if (!id) {
+      if (!cache.listas) {
+        const d = await graphGet('/sites/' + SITE_ID + '/lists?$select=id,displayName&$top=500');
+        cache.listas = {};
+        (d.value || []).forEach(function (l) { cache.listas[norm(l.displayName)] = l.id; });
+      }
+      id = cache.listas[norm(NOMES[chave])] || null;
+    }
+    if (!id && obrigatoria) throw erro(500, 'A lista "' + NOMES[chave] + '" não foi encontrada no SharePoint.');
+    cache.ids[chave] = id;
+    return id;
+  }
+  /** valor de um campo procurando pelo nome normalizado (prefixo opcional) */
+  function campo(f, nome, prefixo) {
+    const n = norm(nome);
+    const chaves = Object.keys(f);
+    let k = chaves.find(function (x) { return norm(x) === n; });
+    if (!k && prefixo) k = chaves.find(function (x) { return norm(x).indexOf(n) === 0; });
+    return k ? f[k] : undefined;
+  }
+  function lista(v) { return String(v || '').split(/[,;]/).map(function (s) { return s.trim(); }).filter(Boolean); }
+  function simNao(v, padrao) { const t = norm(v); if (!t) return padrao; return !(t === 'nao' || t === 'false' || t === '0'); }
+
+  async function carregarPerfis() {
+    const idItens = await idLista('itens', true);
+    const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + idItens + '/items?$expand=fields&$top=999');
+    const grupos = {};
+    itens.forEach(function (it) {
+      const f = it.fields || {};
+      const perfil = txt(campo(f, 'Perfil', true));
+      const titulo = txt(f.Title);
+      if (!perfil || !titulo) return;
+      // Itens de perfil ficam com Ativo = Não na lista, para não entrarem no checklist geral (que lê só os ativos).
+      // Por isso o Ativo NÃO é considerado aqui: para desligar um item de perfil, apague a linha ou limpe o Perfil.
+      const opcoes = [];
+      lista(campo(f, 'RespostasBoas', true)).forEach(function (o) { opcoes.push([o, 'ok']); });
+      lista(campo(f, 'RespostasAtencao', true) !== undefined ? campo(f, 'RespostasAtencao', true) : campo(f, 'RespostasAtenc', true)).forEach(function (o) { opcoes.push([o, 'at']); });
+      lista(campo(f, 'RespostasRuins', true)).forEach(function (o) { opcoes.push([o, 'ru']); });
+      lista(campo(f, 'RespostasNao', true)).forEach(function (o) { opcoes.push([o, 'na']); });
+      if (!opcoes.length) return;
+      const g = grupos[perfil] = grupos[perfil] || { nome: perfil, itens: [], extraData: null };
+      const ordem = parseFloat(String(campo(f, 'Ordem') || '0').replace(',', '.')) || 0;
+      g.itens.push({ ordem: ordem, titulo: titulo, opcoes: opcoes });
+      if (norm(campo(f, 'CampoExtraTipo')) === 'data' && !g.extraData) {
+        g.extraData = { label: titulo, rotulo: txt(campo(f, 'CampoExtraRotulo', true)) || 'Data', opcionalSe: txt(campo(f, 'CampoExtraOp', true)) || null };
+      }
+    });
+    return Object.keys(grupos).map(function (nome) {
+      const g = grupos[nome];
+      g.itens.sort(function (a, b) { return a.ordem - b.ordem; });
+      return { nome: nome, palavras: nome.split('|').map(function (p) { return p.trim(); }).filter(Boolean),
+        itens: g.itens.map(function (i) { return [i.titulo, i.opcoes]; }), extraData: g.extraData };
+    });
+  }
+  async function carregarFrota() {
+    const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + LISTA_FROTA_ID + '/items?$expand=fields&$top=999');
+    const out = {};
+    itens.forEach(function (it) {
+      const f = it.fields || {};
+      const nome = txt(f.Title);
+      if (!nome) return;
+      out[nome] = {
+        tipoItem: norm(f.TipoItem) === 'implemento' ? 'implemento' : 'equipamento',
+        descricao: txt(f.Descricao), marca: txt(campo(f, 'Marca')), modelo: txt(campo(f, 'Modelo')),
+        itemVinculado: txt(f.ItemVinculado)
+      };
+    });
+    return out;
+  }
+
+  async function colunasDetalhes() {
+    if (cache.cols.detalhes) return cache.cols.detalhes;
+    const id = await idLista('detalhes', false);
+    if (!id) return null;
+    let defs = [];
+    try {
+      const d = await graphGet('/sites/' + SITE_ID + '/lists/' + id + '/columns?$select=name,displayName,readOnly,text&$top=500');
+      defs = (d.value || []).filter(function (c) { return !c.readOnly || c.name === 'Title'; });
+    } catch (e) { defs = []; }
+    cache.cols.detalhes = { id: id, defs: defs };
+    return cache.cols.detalhes;
+  }
+  function achar(defs, L) {
+    const n = norm(L);
+    return defs.find(function (x) { return norm(x.name) === n; }) || defs.find(function (x) { return norm(x.displayName) === n; })
+      || defs.find(function (x) { return new RegExp('^' + n + '[0-9]+$').test(norm(x.name)); }) || null;
+  }
+
+  function auth(handler) {
+    return async function (req, res) {
+      let sessao;
+      try { sessao = exigirOperadorLogado(req); } catch (e) { return res.status(e.status || 401).json({ erro: e.message }); }
+      try { await handler(req, res, sessao); }
+      catch (err) { console.error(err); res.status(err.status || 500).json({ erro: err.message || 'Erro ao processar.' }); }
+    };
+  }
+
+  function registrar(app) {
+    app.get('/api/checklist/perfis', auth(async function (req, res) {
+      let perfis = [];
+      try { perfis = await carregarPerfis(); } catch (e) { if (!/não foi encontrada/.test(e.message)) throw e; }
+      const frota = await carregarFrota();
+      res.json({ perfis: perfis, frota: frota });
+    }));
+
+    app.post('/api/checklist/detalhes', auth(async function (req, res, sessao) {
+      const b = req.body || {};
+      const eq = txt(b.equipamento, 60);
+      if (!eq) throw erro(400, 'Informe o equipamento.');
+      const c = await colunasDetalhes();
+      if (!c) return res.json({ ok: true, aviso: 'Lista ChecklistDetalhes não existe — detalhes não gravados.' });
+      const resp = Array.isArray(b.respostas) ? b.respostas : [];
+      const respImpl = Array.isArray(b.respostasImplemento) ? b.respostasImplemento : [];
+      const problema = resp.concat(respImpl).some(function (r) { return r && (r.sev === 'ru' || r.sev === 'at'); });
+      const campos = {
+        Title: eq, Data: txt(b.data, 20), Operador: txt(sessao.nome, 120), Perfil: txt(b.perfil, 120), Implemento: txt(b.implemento, 60),
+        PerfilImplemento: txt(b.perfilImplemento, 120), Horimetro: txt(b.horimetro, 30), Local: txt(b.local, 200), Observacao: txt(b.observacao, 1000),
+        Respostas: JSON.stringify(resp), RespostasImplemento: JSON.stringify(respImpl), TemProblema: problema ? 'Sim' : 'Não', LancadoEm: new Date().toISOString()
+      };
+      const fields = {};
+      Object.keys(campos).forEach(function (L) {
+        const def = achar(c.defs, L);
+        if (!def) return;
+        let v = campos[L];
+        if (def.text && def.text.allowMultipleLines === false && typeof v === 'string' && v.length > 255) v = v.slice(0, 255);
+        fields[def.name] = v;
+      });
+      await graphPost('/sites/' + SITE_ID + '/lists/' + c.id + '/items', { fields: fields });
+      res.json({ ok: true });
+    }));
+  }
+  return { registrar, carregarPerfis };
+}
+module.exports = { criar };
