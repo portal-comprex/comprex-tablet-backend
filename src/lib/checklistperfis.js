@@ -46,9 +46,15 @@ function criar(deps) {
     cache.ids[chave] = id;
     return id;
   }
-  /** valor de um campo procurando pelo nome normalizado (prefixo opcional) */
+  /** valor de um campo: procura pelo nome INTERNO, pelo nome de exibição (mapa da lista) e por prefixo */
+  let mapaExib = null; // [{exib: normalizado, interno}]
   function campo(f, nome, prefixo) {
     const n = norm(nome);
+    if (mapaExib) {
+      let c = mapaExib.find(function (x) { return x.exib === n; });
+      if (!c && prefixo) c = mapaExib.find(function (x) { return x.exib.indexOf(n) === 0; });
+      if (c && f[c.interno] !== undefined) return f[c.interno];
+    }
     const chaves = Object.keys(f);
     let k = chaves.find(function (x) { return norm(x) === n; });
     if (!k && prefixo) k = chaves.find(function (x) { return norm(x).indexOf(n) === 0; });
@@ -61,6 +67,11 @@ function criar(deps) {
     const idItens = await idLista('itens', true);
     const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + idItens + '/items?$expand=fields&$top=999');
     diag = diag || {};
+    try {
+      const cd = await graphGet('/sites/' + SITE_ID + '/lists/' + idItens + '/columns?$select=name,displayName&$top=500');
+      mapaExib = (cd.value || []).map(function (c) { return { exib: norm(c.displayName), interno: c.name }; });
+      diag.colunas = (cd.value || []).filter(function (c) { return /^(titulo|ordem|respostas|ativo|perfil|campoextra)/.test(norm(c.displayName)); }).map(function (c) { return c.displayName + ' = ' + c.name; });
+    } catch (e) { diag.erroColunas = e.message; }
     diag.totalLinhas = itens.length; diag.comPerfil = 0; diag.semOpcoes = 0;
     diag.camposExemplo = itens.length ? Object.keys(itens[itens.length - 1].fields || {}) : [];
     const grupos = {};
@@ -69,7 +80,7 @@ function criar(deps) {
       const perfil = txt(campo(f, 'Perfil', true));
       const titulo = txt(f.Title);
       if (!perfil || !titulo) return;
-      diag.comPerfil++;
+      diag.comPerfil++; diag.porPerfil = diag.porPerfil || {}; diag.porPerfil[perfil] = (diag.porPerfil[perfil] || 0) + 1;
       // Itens de perfil ficam com Ativo = Não na lista, para não entrarem no checklist geral (que lê só os ativos).
       // Por isso o Ativo NÃO é considerado aqui: para desligar um item de perfil, apague a linha ou limpe o Perfil.
       const opcoes = [];
