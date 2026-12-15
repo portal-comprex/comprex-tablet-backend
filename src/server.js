@@ -993,6 +993,9 @@ app.get('/api/admin/migrar-supabase', (req, res) => {
 // Rotas de MANUTENÇÃO do tablet (abrir parada, paradas em aberto, situação, intervenção, novo problema, liberar)
 manutencao.registrar(app);
 
+// Checklist por modelo/tipo de equipamento + checklist do implemento vinculado
+require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, LISTA_FROTA_ID: process.env.LISTA_FROTA_ID }).registrar(app);
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log('Comprex tablet backend rodando na porta ' + PORT);
