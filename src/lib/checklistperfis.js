@@ -177,7 +177,7 @@ function criar(deps) {
       const problema = resp.concat(respImpl).some(function (r) { return r && (r.sev === 'ru' || r.sev === 'at'); });
       const campos = {
         Title: eq, Data: txt(b.data, 20), Operador: txt(sessao.nome, 120), Perfil: txt(b.perfil, 120), Implemento: txt(b.implemento, 60),
-        PerfilImplemento: txt(b.perfilImplemento, 120), Horimetro: txt(b.horimetro, 30), Local: txt(b.local, 200), Observacao: txt(b.observacao, 1000),
+        PerfilImplemento: txt(b.perfilImplemento, 120), Horimetro: txt(b.horimetro, 30), Local: txt(b.local, 200), Observacao: txt(b.observacao, 1000), ObservacaoImplemento: txt(b.observacaoImplemento, 1000),
         Respostas: JSON.stringify(resp), RespostasImplemento: JSON.stringify(respImpl), TemProblema: problema ? 'Sim' : 'Não', LancadoEm: new Date().toISOString()
       };
       const fields = {};
