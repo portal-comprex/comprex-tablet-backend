@@ -57,15 +57,19 @@ function criar(deps) {
   function lista(v) { return String(v || '').split(/[,;]/).map(function (s) { return s.trim(); }).filter(Boolean); }
   function simNao(v, padrao) { const t = norm(v); if (!t) return padrao; return !(t === 'nao' || t === 'false' || t === '0'); }
 
-  async function carregarPerfis() {
+  async function carregarPerfis(diag) {
     const idItens = await idLista('itens', true);
     const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + idItens + '/items?$expand=fields&$top=999');
+    diag = diag || {};
+    diag.totalLinhas = itens.length; diag.comPerfil = 0; diag.semOpcoes = 0;
+    diag.camposExemplo = itens.length ? Object.keys(itens[itens.length - 1].fields || {}) : [];
     const grupos = {};
     itens.forEach(function (it) {
       const f = it.fields || {};
       const perfil = txt(campo(f, 'Perfil', true));
       const titulo = txt(f.Title);
       if (!perfil || !titulo) return;
+      diag.comPerfil++;
       // Itens de perfil ficam com Ativo = Não na lista, para não entrarem no checklist geral (que lê só os ativos).
       // Por isso o Ativo NÃO é considerado aqui: para desligar um item de perfil, apague a linha ou limpe o Perfil.
       const opcoes = [];
@@ -73,11 +77,11 @@ function criar(deps) {
       lista(campo(f, 'RespostasAtencao', true) !== undefined ? campo(f, 'RespostasAtencao', true) : campo(f, 'RespostasAtenc', true)).forEach(function (o) { opcoes.push([o, 'at']); });
       lista(campo(f, 'RespostasRuins', true)).forEach(function (o) { opcoes.push([o, 'ru']); });
       lista(campo(f, 'RespostasNao', true)).forEach(function (o) { opcoes.push([o, 'na']); });
-      if (!opcoes.length) return;
+      if (!opcoes.length) { diag.semOpcoes++; return; }
       const g = grupos[perfil] = grupos[perfil] || { nome: perfil, itens: [], extraData: null };
       const ordem = parseFloat(String(campo(f, 'Ordem') || '0').replace(',', '.')) || 0;
       g.itens.push({ ordem: ordem, titulo: titulo, opcoes: opcoes });
-      if (norm(campo(f, 'CampoExtraTipo')) === 'data' && !g.extraData) {
+      if (norm(campo(f, 'CampoExtraTipo')) === 'data' && txt(campo(f, 'CampoExtraRotulo', true)) && !g.extraData) {
         g.extraData = { label: titulo, rotulo: txt(campo(f, 'CampoExtraRotulo', true)) || 'Data', opcionalSe: txt(campo(f, 'CampoExtraOp', true)) || null };
       }
     });
@@ -134,9 +138,10 @@ function criar(deps) {
   function registrar(app) {
     app.get('/api/checklist/perfis', auth(async function (req, res) {
       let perfis = [];
-      try { perfis = await carregarPerfis(); } catch (e) { if (!/não foi encontrada/.test(e.message)) throw e; }
+      const diag = {};
+      try { perfis = await carregarPerfis(diag); } catch (e) { diag.erro = e.message; }
       const frota = await carregarFrota();
-      res.json({ perfis: perfis, frota: frota });
+      res.json({ perfis: perfis, frota: frota, diag: diag });
     }));
 
     app.post('/api/checklist/detalhes', auth(async function (req, res, sessao) {
