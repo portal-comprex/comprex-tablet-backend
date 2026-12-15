@@ -75,10 +75,21 @@ function criar(deps) {
     diag.totalLinhas = itens.length; diag.comPerfil = 0; diag.semOpcoes = 0;
     diag.camposExemplo = itens.length ? Object.keys(itens[itens.length - 1].fields || {}) : [];
     const grupos = {};
+    // Convenção: um título "TESOURA - algo" pertence ao perfil TESOURA mesmo que a coluna Perfil esteja errada/misturada.
+    // Vale para qualquer prefixo "PALAVRA - " que apareça em 2 ou mais títulos de itens com perfil.
+    const contaPref = {};
     itens.forEach(function (it) {
       const f = it.fields || {};
-      const perfil = txt(campo(f, 'Perfil', true));
+      if (!txt(campo(f, 'Perfil', true))) return;
+      const m = txt(f.Title).match(/^([A-Za-zÀ-ú0-9]+)\s+-\s+/);
+      if (m) { const k = m[1].toUpperCase(); contaPref[k] = (contaPref[k] || 0) + 1; }
+    });
+    itens.forEach(function (it) {
+      const f = it.fields || {};
+      let perfil = txt(campo(f, 'Perfil', true));
       const titulo = txt(f.Title);
+      const mp = perfil && titulo.match(/^([A-Za-zÀ-ú0-9]+)\s+-\s+/);
+      if (mp && contaPref[mp[1].toUpperCase()] >= 2) perfil = mp[1].toUpperCase();
       if (!perfil || !titulo) return;
       diag.comPerfil++; diag.porPerfil = diag.porPerfil || {}; diag.porPerfil[perfil] = (diag.porPerfil[perfil] || 0) + 1;
       // Itens de perfil ficam com Ativo = Não na lista, para não entrarem no checklist geral (que lê só os ativos).
