@@ -87,6 +87,8 @@ function criar(deps) {
     itens.forEach(function (it) {
       const f = it.fields || {};
       let perfil = txt(campo(f, 'Perfil', true));
+      // tolerância: se o nome do perfil foi colado na coluna EhItemDeParada (e não "Sim/Não"), usa de lá
+      if (!perfil) { const ep = txt(campo(f, 'EhItemDeParada', true)); if (ep && !/^(sim|nao|não|true|false|0|1)$/i.test(ep)) perfil = ep; }
       const titulo = txt(f.Title);
       const mp = perfil && titulo.match(/^([A-Za-zÀ-ú0-9]+)\s+-\s+/);
       if (mp && contaPref[mp[1].toUpperCase()] >= 2) perfil = mp[1].toUpperCase();
