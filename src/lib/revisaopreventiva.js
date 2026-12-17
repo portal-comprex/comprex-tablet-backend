@@ -124,7 +124,7 @@ function criar(deps) {
       if (!id) throw erro(500, 'A lista "' + NOMES.lancamentos + '" não foi encontrada no SharePoint. Crie a lista e tente de novo.');
       const defs = await colunas(id);
       const problema = resp.some(function (r) { return r && (r.sev === 'ru' || r.sev === 'at'); });
-      const limpa = resp.map(function (r) { return { item: txt(r.item, 200), valor: txt(r.valor, 40), sev: txt(r.sev, 4), obs: txt(r.obs, 500) }; });
+      const limpa = resp.map(function (r) { return { item: txt(r.item, 400), valor: txt(r.valor, 40), sev: txt(r.sev, 4), obs: txt(r.obs, 500) }; });
       const campos = {
         Title: eq, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Plano: plano, Revisao: revisao, Horas: Number(b.horas) || 0,
         Horimetro: txt(b.horimetro, 30), Local: txt(b.local, 200), TemProblema: problema ? 'Sim' : 'Não',
