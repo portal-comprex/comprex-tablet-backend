@@ -114,4 +114,19 @@ async function graphDelete(caminho) {
   return true;
 }
 
-module.exports = { obterTokenDeAplicativo, graphGet, graphPost, graphPatch, graphDelete, SITE_ID };
+/** Envia um arquivo pequeno (até 4 MB) para uma biblioteca de documentos (PUT binário). */
+async function graphPut(caminho, buffer, contentType) {
+  const token = await obterTokenDeAplicativo();
+  const r = await fetch('https://graph.microsoft.com/v1.0' + caminho, {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': contentType || 'application/octet-stream' },
+    body: buffer
+  });
+  if (!r.ok) {
+    const texto = await r.text();
+    throw new Error('Graph PUT ' + caminho + ' falhou (' + r.status + '): ' + texto);
+  }
+  return r.json();
+}
+
+module.exports = { obterTokenDeAplicativo, graphGet, graphPost, graphPatch, graphDelete, graphPut, SITE_ID };
