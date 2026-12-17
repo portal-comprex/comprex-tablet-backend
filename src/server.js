@@ -32,7 +32,7 @@ const MIN_SENHA_TABLET = 5;
 // Abas do tablet que cada login pode usar. Fica na coluna "Abas" (texto) da lista
 // Operadores, ex.: "checklist,partediaria,manutencao". Sem nada gravado (logins
 // antigos), vale o padrão de sempre: Checklist + Parte Diária.
-const ABAS_VALIDAS = ['checklist', 'partediaria', 'manutencao', 'partedodia', 'inspecao'];
+const ABAS_VALIDAS = ['checklist', 'partediaria', 'manutencao', 'partedodia', 'inspecao', 'revisao'];
 const ABAS_PADRAO = ['checklist', 'partediaria'];
 function lerAbas(valor) {
   const lista = String(valor || '').split(',').map(function (a) { return a.trim().toLowerCase(); })
@@ -998,6 +998,7 @@ require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOpe
 
 // Inspeção de implemento (tesoura) feita pelo mecânico
 require('./lib/inspecaotesoura').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado }).registrar(app);
+require('./lib/revisaopreventiva').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado }).registrar(app);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
