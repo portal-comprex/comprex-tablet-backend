@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 
-const { graphGet, graphPost, graphPatch, graphDelete, SITE_ID } = require('./lib/graph');
+const { graphGet, graphPost, graphPatch, graphDelete, graphPut, SITE_ID } = require('./lib/graph');
 const {
   assinarToken, conferirSenha, exigirOperadorLogado, exigirChaveAdmin, hashSenha,
   statusBloqueioLogin, registrarTentativaFalha, limparTentativas, infoPresenca
@@ -48,7 +48,7 @@ function validarAbas(entrada) {
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 // Endpoint simples pra confirmar que o backend está de pé (usado no
 // navegador ou pelo Render/Railway pra "health check").
@@ -997,7 +997,7 @@ manutencao.registrar(app);
 require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, LISTA_FROTA_ID: process.env.LISTA_FROTA_ID }).registrar(app);
 
 // Inspeção de implemento (tesoura) feita pelo mecânico
-require('./lib/inspecaotesoura').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado }).registrar(app);
+require('./lib/inspecaotesoura').criar({ graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado }).registrar(app);
 require('./lib/revisaopreventiva').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado }).registrar(app);
 
 const PORT = process.env.PORT || 3000;
