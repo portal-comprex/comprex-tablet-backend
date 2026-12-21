@@ -109,7 +109,8 @@ function criar(deps) {
           if (def) fields[def.name] = campos[k];
         });
         await graphPost('/sites/' + SITE_ID + '/lists/' + l.id + '/items', { fields: fields });
-        res.json({ ok: true, fotos: fotosRes.linhas.length, fotosFalhas: fotosRes.falhas, semBibliotecaDeFotos: fotosRes.semBiblioteca });
+        res.json({ ok: true, fotos: fotosRes.linhas.length, fotosFalhas: fotosRes.falhas, semBibliotecaDeFotos: fotosRes.semBiblioteca,
+          semColunaFotos: !achar(l.defs, 'Fotos'), semColunaAssinatura: !achar(l.defs, 'Assinatura'), assinaturaSalva: !!linkAss });
       } catch (err) {
         console.error(err);
         res.status(err.status || 500).json({ erro: err.message || 'Erro ao gravar a inspeção.' });
