@@ -11,6 +11,7 @@ const TIPOS = ['DIÁRIA (08 H)', '100 H (QUINZENAL)', '125 H (MENSAL)', '250 H (
 
 function criar(deps) {
   const { graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado } = deps;
+  const salvarAssinatura = deps.salvarAssinatura || (async function () { return ''; });
   const cache = { id: null, defs: null, drive: undefined };
 
   function norm(t) { return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase(); }
@@ -93,10 +94,11 @@ function criar(deps) {
           return { item: txt(r.item, 200), valor: txt(r.valor, 40), sev: txt(r.sev, 4), obs: txt(r.obs, 500) };
         });
         const fotosRes = await enviarFotos(b.fotos, tesoura, tipo);
+        const linkAss = await salvarAssinatura(b.assinatura, 'inspecao', tesoura);
         const campos = {
           Title: tesoura, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Equipamento: txt(b.equipamento, 60),
           Local: txt(b.local, 200), Horimetro: txt(b.horimetro, 30), Tipo: tipo, Modelo: txt(b.modelo, 200),
-          TemProblema: problema ? 'Sim' : 'Não', Fotos: fotosRes.linhas.join('\n'), Respostas: JSON.stringify(respLimpa), LancadoEm: new Date().toISOString()
+          TemProblema: problema ? 'Sim' : 'Não', Fotos: fotosRes.linhas.join('\n'), Assinatura: linkAss, Respostas: JSON.stringify(respLimpa), LancadoEm: new Date().toISOString()
         };
         const fields = {};
         // "Tipo" é nome reservado do SharePoint (tipo de conteúdo): a coluna costuma ser criada como "Tipos"
