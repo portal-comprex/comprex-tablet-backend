@@ -994,11 +994,12 @@ app.get('/api/admin/migrar-supabase', (req, res) => {
 manutencao.registrar(app);
 
 // Checklist por modelo/tipo de equipamento + checklist do implemento vinculado
-require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, LISTA_FROTA_ID: process.env.LISTA_FROTA_ID }).registrar(app);
+const assinatura = require('./lib/assinatura').criar({ graphGet, graphPut, SITE_ID });
+require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar, LISTA_FROTA_ID: process.env.LISTA_FROTA_ID }).registrar(app);
 
 // Inspeção de implemento (tesoura) feita pelo mecânico
-require('./lib/inspecaotesoura').criar({ graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado }).registrar(app);
-require('./lib/revisaopreventiva').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado }).registrar(app);
+require('./lib/inspecaotesoura').criar({ graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar }).registrar(app);
+require('./lib/revisaopreventiva').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar }).registrar(app);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
