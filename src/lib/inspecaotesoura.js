@@ -7,7 +7,7 @@
  * (copiados do plano OD-MAN-014); aqui só se grava o resultado.
  */
 const NOME_LISTA = 'InspecoesTesoura';
-const TIPOS = ['DIÁRIA (08 H)', '100 H (QUINZENAL)', '125 H (MENSAL)', '250 H (TRIMESTRAL)', '1000 H (SEMESTRAL)'];
+const TIPOS = ['DIÁRIA (08 H)', '100 H (QUINZENAL)', '125 H (MENSAL)', '250 H (TRIMESTRAL)', '1000 H (SEMESTRAL)', 'INSPEÇÃO DA TESOURA'];
 
 function criar(deps) {
   const { graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado } = deps;
