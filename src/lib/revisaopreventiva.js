@@ -11,6 +11,7 @@ const NOMES = { itens: 'ItensRevisao', lancamentos: 'RevisoesPreventivas' };
 const ENV_IDS = { itens: 'LISTA_ITENS_REVISAO_ID', lancamentos: 'LISTA_REVISOES_PREVENTIVAS_ID' };
 
 function criar(deps) {
+  const salvarAssinatura = deps.salvarAssinatura || (async function () { return ''; });
   const { graphGet, graphPost, SITE_ID, exigirOperadorLogado } = deps;
   const cache = { listas: null, ids: {}, cols: {} };
 
@@ -125,8 +126,9 @@ function criar(deps) {
       const defs = await colunas(id);
       const problema = resp.some(function (r) { return r && (r.sev === 'ru' || r.sev === 'at'); });
       const limpa = resp.map(function (r) { return { item: txt(r.item, 400), valor: txt(r.valor, 40), sev: txt(r.sev, 4), obs: txt(r.obs, 500) }; });
+      const linkAss = await salvarAssinatura(b.assinatura, 'revisao', eq);
       const campos = {
-        Title: eq, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Plano: plano, Revisao: revisao, Horas: Number(b.horas) || 0,
+        Title: eq, Assinatura: linkAss, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Plano: plano, Revisao: revisao, Horas: Number(b.horas) || 0,
         Horimetro: txt(b.horimetro, 30), Local: txt(b.local, 200), TemProblema: problema ? 'Sim' : 'Não',
         Respostas: JSON.stringify(limpa), LancadoEm: new Date().toISOString()
       };
