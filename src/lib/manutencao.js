@@ -214,6 +214,7 @@ function criar(deps) {
   async function evento(oc, eq, texto, nome, dataYmd) {
     await criarItem('eventos', { Title: txt(texto, 250), OcorrenciaId: String(oc), Equipamento: eq, Data: dataYmd || partesSP().d, Responsavel: nome, Realizado: true });
   }
+  function prioridadeParada(p) { const n = String(p || '').charAt(0); return n === '1' ? 'Crítica' : n === '2' ? 'Alta' : 'Normal'; }
   function quem(b) { return txt(b.mecanicoNome, 120) || 'não informado'; }
   function auth(handler) {
     return async function (req, res) {
@@ -276,7 +277,7 @@ function criar(deps) {
       }
       const horim = num(b.horimetro);
       const criada = await criarItem('ocorrencias', { Title: eq, DataEntrada: quando.d, Etapa: etapaIni, Motivo: motivo, Responsavel: quem(b), PrevisaoRetorno: ymd(b.previsao) || null, Situacao: 'Aberta',
-        Observacao: txt(b.observacao), Prioridade: 'Normal', HoraEntrada: quando.h, DataParada: quando.d, HoraParada: quando.h, HorimetroEntrada: horim });
+        Observacao: txt(b.observacao), Prioridade: prioridadeParada(b.prioridade), HoraEntrada: quando.h, DataParada: quando.d, HoraParada: quando.h, HorimetroEntrada: horim });
       if (etapaIni === 'Aguardando peça' || etapaIni === 'Serviço Téc Especializado') {
         const nova = criada && criada.id ? criada : null;
         if (nova && etapaIni === 'Aguardando peça') {
@@ -481,7 +482,7 @@ function criar(deps) {
     app.post('/api/atividade', auth(async function (req, res, sessao) {
       const b = req.body || {};
       const eq = txt(b.equipamento, 60), titulo = txt(b.titulo, 40), horIni = txt(b.horimetroInicial, 30), horFim = txt(b.horimetroFinal, 30);
-      const tipoMan = txt(b.tipoManutencao, 40), area = txt(b.area, 40);
+      const tipoMan = txt(b.tipoManutencao, 40), area = txt(b.area, 40), prio = txt(b.prioridade, 30);
       if (!eq || !titulo) throw erro(400, 'Informe o equipamento e o título.');
       if (!horIni || !horFim) throw erro(400, 'Informe o horímetro.');
       const limpaSegs = function (l) { return (Array.isArray(l) ? l : []).filter(function (s) { return Number(s.i) > 0 && Number(s.f) >= Number(s.i); }).map(function (s) { return { i: Number(s.i), f: Number(s.f) }; }); };
@@ -510,6 +511,7 @@ function criar(deps) {
         if (String(f.Title || '').trim().toUpperCase() === eq.toUpperCase() && String(f.Situacao || 'Aberta') !== 'Concluída') { oc = { id: it.id, f: f }; break; }
       }
       if (oc) {
+        if (prio) { try { await atualizarItem('ocorrencias', oc.id, { Prioridade: prioridadeParada(prio) }); } catch (e) { console.warn('[atividade] prioridade não gravada:', e.message); } }
         try {
           const jaPeriodos = (await periodos()).map(function (p) { return String(p.f.OcorrenciaId) + '|' + p.ini; });
           for (const t of tarefas) for (const s of t.segs) {
@@ -539,10 +541,11 @@ function criar(deps) {
       });
       if (tipoMan) respostas.push({ item: 'Tipo de manutenção', valor: tipoMan, sev: 'info', obs: '' });
       if (area) respostas.push({ item: 'Área', valor: area, sev: 'info', obs: '' });
+      if (prio) respostas.push({ item: 'Prioridade', valor: prio, sev: 'info', obs: '' });
       respostas.push({ item: 'Tempo trabalhado total', valor: dur(total), sev: 'info', obs: '' });
       respostas.push({ item: 'Horímetro inicial / final', valor: horIni + ' / ' + horFim, sev: 'info', obs: '' });
       linksFotos.forEach(function (l, i) { respostas.push({ item: 'Foto ' + (i + 1) + (l.legenda ? ' — ' + l.legenda : ''), valor: l.url, sev: 'info', obs: '' }); });
-      const obs = [titulo, [tipoMan, area].filter(Boolean).join(' · '), (b.parado ? 'Equipamento parado' : 'Equipamento em operação') + ' · início ' + partesSP(b.inicio).h + ' de ' + partesSP(b.inicio).d.split('-').reverse().join('/') + ' · fim ' + fim.h + ' · trabalhado ' + dur(total), txt(b.observacao, 600), ref].filter(Boolean).join('\n');
+      const obs = [titulo, [tipoMan, area, prio ? 'Prioridade ' + prio : ''].filter(Boolean).join(' · '), (b.parado ? 'Equipamento parado' : 'Equipamento em operação') + ' · início ' + partesSP(b.inicio).h + ' de ' + partesSP(b.inicio).d.split('-').reverse().join('/') + ' · fim ' + fim.h + ' · trabalhado ' + dur(total), txt(b.observacao, 600), ref].filter(Boolean).join('\n');
       await criarItem('detalhes', { Title: eq, Data: fim.d, Operador: quem, Perfil: 'ATIVIDADE — ' + (tipoMan || 'Corretiva').toUpperCase(), Horimetro: horFim, Local: txt(b.local, 200), Observacao: obs,
         Respostas: JSON.stringify(respostas), TemProblema: tarefas.some(function (t) { return !t.feito; }) ? 'Sim' : 'Não', LancadoEm: new Date().toISOString() });
       if (oc) { try { await evento(oc.id, eq, 'Atividade "' + titulo + '" — ' + dur(total) + ' — por ' + quem, quem, fim.d); } catch (e) { console.warn('[atividade] evento não gravado:', e.message); } }
