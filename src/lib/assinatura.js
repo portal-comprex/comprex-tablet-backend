@@ -36,6 +36,18 @@ function criar(deps) {
       return r.webUrl || caminho;
     } catch (e) { console.error('Assinatura não enviada:', e.message); return ''; }
   }
-  return { salvar };
+  // Foto JPEG (data URL). Falha com erro, para o tablet não perder a foto sem aviso.
+  async function salvarFoto(dataUrl, pasta, equipamento, n) {
+    const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || ''));
+    const buf = m ? Buffer.from(m[1], 'base64') : null;
+    if (!buf || !buf.length || buf.length > 4 * 1024 * 1024) { const e = new Error('A foto ' + n + ' é inválida ou grande demais.'); e.status = 400; throw e; }
+    const dr = await driveId();
+    if (!dr || !graphPut) throw new Error('A biblioteca "FotosInspecao" não foi encontrada — as fotos não podem ser salvas.');
+    const agora = new Date(), mes = agora.toISOString().slice(0, 7), carimbo = agora.toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+    const caminho = mes + '/' + seguro(pasta) + '/' + seguro(equipamento) + '_' + carimbo + '_' + n + '.jpg';
+    const r = await graphPut('/drives/' + dr + '/root:/' + caminho.split('/').map(encodeURIComponent).join('/') + ':/content', buf, 'image/jpeg');
+    return r.webUrl || caminho;
+  }
+  return { salvar, salvarFoto };
 }
 module.exports = { criar };

@@ -7,8 +7,8 @@
  *   LISTA_MOVIMENTACOES_ID, LISTA_MECANICOS_ID
  */
 const TZ = 'America/Sao_Paulo';
-const NOMES = { ocorrencias: 'ManutOcorrencias', pecas: 'ManutPecas', eventos: 'ManutEventos', mecanicos: 'Mecanicos', apontamentos: 'ManutApontamentos', itens: 'ManutItens', lancamentos: 'ParteDiariaLancamentos' };
-const ENV_IDS = { ocorrencias: 'LISTA_MANUT_OCORRENCIAS_ID', pecas: 'LISTA_MANUT_PECAS_ID', eventos: 'LISTA_MANUT_EVENTOS_ID', mecanicos: 'LISTA_MECANICOS_ID', apontamentos: 'LISTA_MANUT_APONTAMENTOS_ID', itens: 'LISTA_MANUT_ITENS_ID', lancamentos: 'LISTA_PARTE_DIARIA_LANC_ID' };
+const NOMES = { ocorrencias: 'ManutOcorrencias', pecas: 'ManutPecas', eventos: 'ManutEventos', mecanicos: 'Mecanicos', apontamentos: 'ManutApontamentos', itens: 'ManutItens', lancamentos: 'ParteDiariaLancamentos', detalhes: 'ChecklistDetalhes' };
+const ENV_IDS = { ocorrencias: 'LISTA_MANUT_OCORRENCIAS_ID', pecas: 'LISTA_MANUT_PECAS_ID', eventos: 'LISTA_MANUT_EVENTOS_ID', mecanicos: 'LISTA_MECANICOS_ID', apontamentos: 'LISTA_MANUT_APONTAMENTOS_ID', itens: 'LISTA_MANUT_ITENS_ID', lancamentos: 'LISTA_PARTE_DIARIA_LANC_ID', detalhes: 'LISTA_CHECKLIST_DETALHES_ID' };
 const NOMES_MOVIMENTACOES = ['Movimentações', 'Movimentacoes', 'Movimentação', 'Movimentacao'];
 const ETAPAS_INICIAIS = ['Diagnóstico', 'Em manutenção', 'Aguardando peça', 'Serviço Téc Especializado'];
 const ETAPAS = ['Diagnóstico', 'Em manutenção', 'Aguardando peça', 'Reparo externo', 'Serviço Téc Especializado', 'Montagem/Testes'];
@@ -20,7 +20,8 @@ const OBRIGATORIAS = {
   mecanicos: [],
   apontamentos: ['Title', 'OcorrenciaId', 'Mecanico', 'Matricula', 'Terceiro', 'Inicio', 'Fim'],
   itens: [],
-  lancamentos: ['Title']
+  lancamentos: ['Title'],
+  detalhes: ['Title']
 };
 
 function criar(deps) {
@@ -90,6 +91,8 @@ function criar(deps) {
     const todos = OBRIGATORIAS[chave].concat(chave === 'ocorrencias'
       ? ['DataInicio', 'Prioridade', 'HoraEntrada', 'HoraSaida', 'HorimetroEntrada', 'HorimetroSaida', 'DataParada', 'HoraParada', 'HoraInicio', 'DestinoLiberacao', 'ContratoDestino', 'DataEnvioContrato', 'HoraEnvioContrato']
       : chave === 'lancamentos' ? ['Data', 'Operador', 'Escala', 'NumOrdem', 'DescOrdem', 'NumCliente', 'HorimetroInicial', 'HorimetroFinal', 'HorasProgramadas', 'HorasHorimetro', 'HorasParada', 'Segmentos', 'Paradas', 'Observacoes', 'Inicio', 'Fim', 'LancadoEm']
+      : chave === 'itens' ? ['Title', 'OcorrenciaId', 'Equipamento', 'Status']
+      : chave === 'detalhes' ? ['Data', 'Operador', 'Perfil', 'Horimetro', 'Local', 'Observacao', 'Respostas', 'TemProblema', 'LancadoEm', 'Assinatura']
       : chave === 'pecas' ? ['TipoPeca'] : chave === 'mecanicos' ? ['Matricula', 'Ativo'] : []);
     todos.forEach(function (L) { const c = achar(L); if (c) mapa[L] = c; });
     cache.cols[chave] = { mapa: mapa, obrig: OBRIGATORIAS[chave] };
@@ -471,7 +474,102 @@ function criar(deps) {
     } catch (e) { return []; }
   }
 
-  return { registrar, carregarMecanicos, _partesSP: partesSP };
+  /* ---------- desmobilização: checklist na saída do contrato, que entra em Parada ----------
+   * Cada passo confere o que já foi gravado (marca "ref."), então reenviar não duplica a parada. */
+  function registrarDesmobilizacao(app, arquivos) {
+    app.post('/api/desmobilizacao', auth(async function (req, res, sessao) {
+      const b = req.body || {};
+      const eq = txt(b.equipamento, 60), local = txt(b.local, 200), responsavel = txt(b.responsavel, 120), motorista = txt(b.motorista, 120);
+      const comProblema = !!b.comProblema;
+      const problemas = (Array.isArray(b.problemas) ? b.problemas : []).map(function (p) { return { categoria: txt(p.categoria, 60), descricao: txt(p.descricao, 200) }; })
+        .filter(function (p) { return p.categoria && p.descricao; }).slice(0, 20);
+      const motivoSem = txt(b.motivoSemProblema, 200);
+      const fotos = Array.isArray(b.fotos) ? b.fotos : [];
+      if (!eq || !local) throw erro(400, 'Informe o equipamento e o local de destino.');
+      if (comProblema && !problemas.length) throw erro(400, 'Descreva pelo menos um problema.');
+      if (!comProblema && !motivoSem) throw erro(400, 'Informe o motivo da desmobilização.');
+      if (!responsavel || !motorista) throw erro(400, 'Informe o responsável pela desmobilização e o motorista.');
+      if (!b.assinaturaResponsavel || !b.assinaturaMotorista) throw erro(400, 'Faltam as duas assinaturas (responsável e motorista).');
+      if (fotos.length > 15) throw erro(400, 'Máximo de 15 fotos.');
+      const ref = '[ref. ' + (txt(b.idCliente, 40).replace(/[^a-zA-Z0-9]/g, '') || Date.now()) + ']';
+      const frota = await acharFrota(eq);
+      if (!frota) throw erro(400, 'Equipamento "' + eq + '" não encontrado na Frota.');
+      const ff = frota.fields || {};
+      const origem = txt(b.origem, 200) || ff.LocalAtual || '—';
+      await colunas('detalhes'); // falha aqui, antes de gravar qualquer coisa, se a lista não existir
+
+      // já registrado por completo num envio anterior?
+      for (const it of await itensDe('detalhes')) {
+        const f = await ler('detalhes', it);
+        if (String(f.Observacao || '').indexOf(ref) !== -1) return res.json({ ok: true, repetido: true });
+      }
+
+      const linkResp = await arquivos.salvar(b.assinaturaResponsavel, 'desmobilizacao-responsavel', eq);
+      const linkMot = await arquivos.salvar(b.assinaturaMotorista, 'desmobilizacao-motorista', eq);
+      if (!linkResp || !linkMot) throw erro(500, 'Não foi possível salvar as assinaturas. Tente enviar de novo.');
+      const linksFotos = [];
+      for (let i = 0; i < fotos.length; i++) {
+        linksFotos.push({ legenda: txt(fotos[i].legenda, 300), url: await arquivos.salvarFoto(fotos[i].dados, 'desmobilizacao', eq, i + 1) });
+      }
+
+      const quando = partesSP(b.quando);
+      const resumo = comProblema ? problemas.map(function (p) { return p.categoria + ': ' + p.descricao; }).join('; ') : motivoSem;
+      const motivo = txt('DESMOBILIZAÇÃO ' + (comProblema ? 'COM PROBLEMA — ' : 'SEM PROBLEMA — ') + resumo, 250);
+      const bloco = ['Desmobilização de ' + origem + ' em ' + quando.d.split('-').reverse().join('/') + ' — ' + (comProblema ? resumo : 'sem problema: ' + motivoSem),
+        'Responsável: ' + responsavel + ' · Motorista: ' + motorista, txt(b.observacao, 600), ref].filter(Boolean).join('\n');
+
+      let oc = null;
+      for (const it of await itensDe('ocorrencias')) {
+        const f = await ler('ocorrencias', it);
+        if (String(f.Title || '').trim().toUpperCase() === eq.toUpperCase() && String(f.Situacao || 'Aberta') !== 'Concluída') { oc = { id: it.id, f: f }; break; }
+      }
+      const jaTinhaParada = !!oc && String(oc.f.Observacao || '').indexOf(ref) === -1;
+      const nova = !oc;
+      if (nova) {
+        const criada = await criarItem('ocorrencias', { Title: eq, DataEntrada: quando.d, Etapa: 'Diagnóstico', Motivo: motivo, Responsavel: 'A definir', PrevisaoRetorno: null, Situacao: 'Aberta',
+          Observacao: bloco, Prioridade: 'Normal', HoraEntrada: quando.h, DataParada: quando.d, HoraParada: quando.h, HorimetroEntrada: num(b.horimetro) });
+        oc = { id: criada.id, f: {} };
+      } else if (jaTinhaParada) {
+        await atualizarItem('ocorrencias', oc.id, { Observacao: [oc.f.Observacao || '', bloco].filter(Boolean).join('\n') });
+      }
+
+      // cada problema vira um item de serviço da ficha (lista ManutItens é opcional)
+      if (comProblema) {
+        try {
+          const existentes = [];
+          for (const it of await itensDe('itens')) { const f = await ler('itens', it); if (String(f.OcorrenciaId || '') === String(oc.id)) existentes.push(String(f.Title || '')); }
+          for (const p of problemas) {
+            const texto = txt(p.categoria + ': ' + p.descricao, 250);
+            if (existentes.indexOf(texto) === -1) await criarItem('itens', { Title: texto, OcorrenciaId: String(oc.id), Equipamento: eq, Status: 'Pendente' });
+          }
+        } catch (e) { console.warn('[desmobilizacao] itens de serviço não gravados:', e.message); }
+      }
+
+      const localAntes = ff.LocalAtual || '';
+      const jaEstava = String(ff.StatusAtual || '') === 'EM MANUTENÇÃO';
+      const campos = { LocalAtual: local, StatusAtual: 'EM MANUTENÇÃO' };
+      if (nova) Object.assign(campos, { ResponsavelTecnico: '', ObservacaoManutencao: motivo, TipoManutencao: '' });
+      await patchFrota(frota.id, campos);
+      if (!jaEstava || localAntes !== local) {
+        await registrarMovimentacao({ Equipamento: eq, ItemVinculado: ff.ItemVinculado || '', LocalOrigem: origem, LocalDestino: local, Status: 'EM MANUTENÇÃO',
+          Data: quando.d + 'T12:00:00', Usuario: sessao.nome || '', Observacao: 'Desmobilização — lançada no tablet', ResponsavelTecnico: '' });
+      }
+
+      const respostas = comProblema
+        ? problemas.map(function (p) { return { item: p.categoria, valor: 'PROBLEMA', sev: 'ru', obs: p.descricao }; })
+        : [{ item: 'Desmobilização sem problema', valor: motivoSem, sev: 'ok', obs: '' }];
+      linksFotos.forEach(function (l, i) { respostas.push({ item: 'Foto ' + (i + 1) + (l.legenda ? ' — ' + l.legenda : ''), valor: l.url, sev: 'info' }); });
+      respostas.push({ item: 'Assinatura do responsável — ' + responsavel, valor: linkResp, sev: 'info' });
+      respostas.push({ item: 'Assinatura do motorista — ' + motorista, valor: linkMot, sev: 'info' });
+      await criarItem('detalhes', { Title: eq, Data: quando.d, Operador: txt(sessao.nome, 120), Perfil: 'DESMOBILIZAÇÃO', Horimetro: txt(b.horimetro, 30), Local: origem + ' → ' + local,
+        Observacao: bloco, Respostas: JSON.stringify(respostas), TemProblema: comProblema ? 'Sim' : 'Não', LancadoEm: new Date().toISOString(), Assinatura: linkResp });
+      try { await evento(oc.id, eq, 'Desmobilização de ' + origem + ': ' + resumo, responsavel, quando.d); }
+      catch (e) { console.warn('[desmobilizacao] evento não gravado:', e.message); }
+      res.json({ ok: true, fotos: linksFotos.length, jaTinhaParada: jaTinhaParada });
+    }));
+  }
+
+  return { registrar, registrarDesmobilizacao, carregarMecanicos, _partesSP: partesSP };
 }
 
 module.exports = { criar };
