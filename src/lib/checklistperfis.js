@@ -9,8 +9,8 @@
  * O checklist "geral" (itens sem Perfil) continua sendo servido pelo caminho de sempre
  * (/api/dados-iniciais e /api/checklist); este módulo não mexe nele.
  */
-const NOMES = { itens: 'ItensChecklist', detalhes: 'ChecklistDetalhes' };
-const ENV_IDS = { itens: 'LISTA_ITENS_CHECKLIST_ID', detalhes: 'LISTA_CHECKLIST_DETALHES_ID' };
+const NOMES = { itens: 'ItensChecklist', detalhes: 'ChecklistDetalhes', config: 'Configuracoes' };
+const ENV_IDS = { itens: 'LISTA_ITENS_CHECKLIST_ID', detalhes: 'LISTA_CHECKLIST_DETALHES_ID', config: 'LISTA_CONFIGURACOES_ID' };
 
 function criar(deps) {
   const { graphGet, graphPost, SITE_ID, exigirOperadorLogado } = deps;
@@ -117,6 +117,26 @@ function criar(deps) {
         itens: g.itens.map(function (i) { return [i.titulo, i.opcoes]; }), extraData: g.extraData };
     });
   }
+  // Implementos adicionais (Portal > Implementos adicionais): entram junto do ItemVinculado do equipamento.
+  async function juntarExtras(frota) {
+    try {
+      const id = await idLista('config', false);
+      if (!id) return;
+      const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + id + '/items?$expand=fields&$top=999');
+      const it = itens.find(function (i) { return txt((i.fields || {}).Title).toUpperCase() === 'IMPLEMENTOS_EXTRAS'; });
+      const extras = it ? JSON.parse(it.fields.Valor || '{}') : {};
+      const separar = function (v) { return String(v || '').split(/[,;\/]/).map(function (s) { return s.trim(); }).filter(Boolean); };
+      const montados = {};
+      Object.keys(frota).forEach(function (k) { if (frota[k].tipoItem !== 'implemento') separar(frota[k].itemVinculado).forEach(function (c) { montados[c] = k; }); });
+      Object.keys(extras).forEach(function (eq) {
+        if (!frota[eq]) return;
+        const lista = separar(frota[eq].itemVinculado);
+        (extras[eq] || []).forEach(function (c) { if (frota[c] && !montados[c] && lista.indexOf(c) === -1) lista.push(c); });
+        frota[eq].itemVinculado = lista.join(', ');
+      });
+    } catch (e) { console.error('Implementos adicionais:', e.message); }
+  }
+
   async function carregarFrota() {
     const itens = await lerTudo('/sites/' + SITE_ID + '/lists/' + LISTA_FROTA_ID + '/items?$expand=fields&$top=999');
     const out = {};
@@ -130,6 +150,7 @@ function criar(deps) {
         itemVinculado: txt(f.ItemVinculado)
       };
     });
+    await juntarExtras(out);
     return out;
   }
 
