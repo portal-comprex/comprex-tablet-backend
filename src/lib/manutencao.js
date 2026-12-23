@@ -91,7 +91,7 @@ function criar(deps) {
     const todos = OBRIGATORIAS[chave].concat(chave === 'ocorrencias'
       ? ['DataInicio', 'Prioridade', 'HoraEntrada', 'HoraSaida', 'HorimetroEntrada', 'HorimetroSaida', 'DataParada', 'HoraParada', 'HoraInicio', 'DestinoLiberacao', 'ContratoDestino', 'DataEnvioContrato', 'HoraEnvioContrato']
       : chave === 'lancamentos' ? ['Data', 'Operador', 'Escala', 'NumOrdem', 'DescOrdem', 'NumCliente', 'HorimetroInicial', 'HorimetroFinal', 'HorasProgramadas', 'HorasHorimetro', 'HorasParada', 'Segmentos', 'Paradas', 'Observacoes', 'Inicio', 'Fim', 'LancadoEm']
-      : chave === 'itens' ? ['Title', 'OcorrenciaId', 'Equipamento', 'Status']
+      : chave === 'itens' ? ['Title', 'OcorrenciaId', 'Equipamento', 'Status', 'DataConclusao']
       : chave === 'detalhes' ? ['Data', 'Operador', 'Perfil', 'Horimetro', 'Local', 'Observacao', 'Respostas', 'TemProblema', 'LancadoEm', 'Assinatura']
       : chave === 'pecas' ? ['TipoPeca'] : chave === 'mecanicos' ? ['Matricula', 'Ativo'] : []);
     todos.forEach(function (L) { const c = achar(L); if (c) mapa[L] = c; });
@@ -477,6 +477,78 @@ function criar(deps) {
   /* ---------- desmobilização: checklist na saída do contrato, que entra em Parada ----------
    * Cada passo confere o que já foi gravado (marca "ref."), então reenviar não duplica a parada. */
   function registrarDesmobilizacao(app, arquivos) {
+    // ---- atividade do mecânico (corretiva): tarefas, pausas e tempos, enviada ao finalizar ----
+    app.post('/api/atividade', auth(async function (req, res, sessao) {
+      const b = req.body || {};
+      const eq = txt(b.equipamento, 60), titulo = txt(b.titulo, 40), horIni = txt(b.horimetroInicial, 30), horFim = txt(b.horimetroFinal, 30);
+      const tipoMan = txt(b.tipoManutencao, 40), area = txt(b.area, 40);
+      if (!eq || !titulo) throw erro(400, 'Informe o equipamento e o título.');
+      if (!horIni || !horFim) throw erro(400, 'Informe o horímetro.');
+      const limpaSegs = function (l) { return (Array.isArray(l) ? l : []).filter(function (s) { return Number(s.i) > 0 && Number(s.f) >= Number(s.i); }).map(function (s) { return { i: Number(s.i), f: Number(s.f) }; }); };
+      const tarefas = (Array.isArray(b.tarefas) ? b.tarefas : []).slice(0, 60).map(function (t) { return { d: txt(t.descricao, 250), problema: !!t.problema, feito: !!t.feito, segs: limpaSegs(t.segs) }; }).filter(function (t) { return t.d; });
+      if (!tarefas.length) throw erro(400, 'A atividade não tem nenhuma tarefa.');
+      const fotos = Array.isArray(b.fotos) ? b.fotos : [];
+      if (fotos.length > 15) throw erro(400, 'Máximo de 15 fotos.');
+      const ref = '[ref. ' + (txt(b.idCliente, 40).replace(/[^a-zA-Z0-9]/g, '') || Date.now()) + ']';
+      await colunas('detalhes');
+      for (const it of await itensDe('detalhes')) {
+        const f = await ler('detalhes', it);
+        if (String(f.Observacao || '').indexOf(ref) !== -1) return res.json({ ok: true, repetido: true });
+      }
+      const soma = function (segs) { return segs.reduce(function (t, s) { return t + (s.f - s.i); }, 0); };
+      const dur = function (ms) { const m = Math.round(ms / 60000); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'min'; };
+      const hora = function (ms) { return partesSP(new Date(ms).toISOString()).h; };
+      const total = tarefas.reduce(function (t, x) { return t + soma(x.segs); }, 0);
+      const linksFotos = [];
+      for (let i = 0; i < fotos.length; i++) linksFotos.push({ legenda: txt(fotos[i].legenda, 300), url: await arquivos.salvarFoto(fotos[i].dados, 'atividades', eq, i + 1) });
+      const quem = txt(sessao.nome, 120), fim = partesSP(b.fim);
+
+      // equipamento em Parada: os períodos entram no tempo do mecânico e as tarefas viram itens de serviço
+      let oc = null;
+      for (const it of await itensDe('ocorrencias')) {
+        const f = await ler('ocorrencias', it);
+        if (String(f.Title || '').trim().toUpperCase() === eq.toUpperCase() && String(f.Situacao || 'Aberta') !== 'Concluída') { oc = { id: it.id, f: f }; break; }
+      }
+      if (oc) {
+        try {
+          const jaPeriodos = (await periodos()).map(function (p) { return String(p.f.OcorrenciaId) + '|' + p.ini; });
+          for (const t of tarefas) for (const s of t.segs) {
+            if (jaPeriodos.indexOf(String(oc.id) + '|' + s.i) !== -1) continue;
+            await criarItem('apontamentos', { Title: eq, OcorrenciaId: String(oc.id), Mecanico: quem, Matricula: '', Terceiro: 'Não', Inicio: new Date(s.i).toISOString(), Fim: new Date(s.f).toISOString() });
+          }
+        } catch (e) { console.warn('[atividade] tempos não gravados em ManutApontamentos:', e.message); }
+        try {
+          const existentes = [];
+          for (const it of await itensDe('itens')) { const f = await ler('itens', it); if (String(f.OcorrenciaId || '') === String(oc.id)) existentes.push({ id: it.id, titulo: String(f.Title || '') }); }
+          for (const t of tarefas) {
+            const ja = existentes.find(function (x) { return x.titulo === t.d; });
+            if (ja) { if (t.feito) await atualizarItem('itens', ja.id, { Status: 'Feito' }); }
+            else if (t.segs.length) await criarItem('itens', { Title: t.d, OcorrenciaId: String(oc.id), Equipamento: eq, Status: t.feito ? 'Feito' : 'Pendente' });
+          }
+        } catch (e) { console.warn('[atividade] itens de serviço não gravados:', e.message); }
+      }
+
+      const respostas = tarefas.map(function (t) {
+        return { item: t.d + (t.problema ? ' (apontado na desmobilização/parada)' : ''), valor: t.segs.length ? dur(soma(t.segs)) : 'não iniciado', sev: t.feito ? 'ok' : 'at',
+          obs: t.segs.map(function (s) { return hora(s.i) + '–' + hora(s.f); }).join(', ') + (t.feito ? '' : ' · não resolvido') };
+      });
+      (Array.isArray(b.pausas) ? b.pausas : []).slice(0, 60).forEach(function (p) {
+        const i = Number(p.i), f = Number(p.f);
+        if (!(i > 0 && f >= i)) return;
+        respostas.push({ item: 'Pausa — ' + txt(p.motivo, 60) + (p.detalhe ? ': ' + txt(p.detalhe, 200) : ''), valor: dur(f - i), sev: 'info', obs: hora(i) + '–' + hora(f) });
+      });
+      if (tipoMan) respostas.push({ item: 'Tipo de manutenção', valor: tipoMan, sev: 'info', obs: '' });
+      if (area) respostas.push({ item: 'Área', valor: area, sev: 'info', obs: '' });
+      respostas.push({ item: 'Tempo trabalhado total', valor: dur(total), sev: 'info', obs: '' });
+      respostas.push({ item: 'Horímetro inicial / final', valor: horIni + ' / ' + horFim, sev: 'info', obs: '' });
+      linksFotos.forEach(function (l, i) { respostas.push({ item: 'Foto ' + (i + 1) + (l.legenda ? ' — ' + l.legenda : ''), valor: l.url, sev: 'info', obs: '' }); });
+      const obs = [titulo, [tipoMan, area].filter(Boolean).join(' · '), (b.parado ? 'Equipamento parado' : 'Equipamento em operação') + ' · início ' + partesSP(b.inicio).h + ' de ' + partesSP(b.inicio).d.split('-').reverse().join('/') + ' · fim ' + fim.h + ' · trabalhado ' + dur(total), txt(b.observacao, 600), ref].filter(Boolean).join('\n');
+      await criarItem('detalhes', { Title: eq, Data: fim.d, Operador: quem, Perfil: 'ATIVIDADE — ' + (tipoMan || 'Corretiva').toUpperCase(), Horimetro: horFim, Local: txt(b.local, 200), Observacao: obs,
+        Respostas: JSON.stringify(respostas), TemProblema: tarefas.some(function (t) { return !t.feito; }) ? 'Sim' : 'Não', LancadoEm: new Date().toISOString() });
+      if (oc) { try { await evento(oc.id, eq, 'Atividade "' + titulo + '" — ' + dur(total) + ' — por ' + quem, quem, fim.d); } catch (e) { console.warn('[atividade] evento não gravado:', e.message); } }
+      res.json({ ok: true, fotos: linksFotos.length });
+    }));
+
     app.post('/api/desmobilizacao', auth(async function (req, res, sessao) {
       const b = req.body || {};
       const eq = txt(b.equipamento, 60), local = txt(b.local, 200), responsavel = txt(b.responsavel, 120), motorista = txt(b.motorista, 120);

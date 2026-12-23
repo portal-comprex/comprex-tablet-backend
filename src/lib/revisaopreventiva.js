@@ -164,6 +164,12 @@ function criar(deps) {
       if (fotos.length > MAX_FOTOS) throw erro(400, 'Máximo de ' + MAX_FOTOS + ' fotos por revisão.');
       const linhasFotos = await enviarFotos(fotos, eq);
       linhasFotos.forEach(function (l) { limpa.push(l); }); // o link não passa pelo corte de 40 caracteres das respostas
+      const t = b.tempo;
+      if (t && Number(t.trabalhadoMs) >= 0) {
+        const dur = function (ms) { const m = Math.round(ms / 60000); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'min'; };
+        (Array.isArray(t.pausas) ? t.pausas : []).slice(0, 40).forEach(function (p) { limpa.push({ item: 'Pausa — ' + txt(p.motivo, 60) + (p.detalhe ? ': ' + txt(p.detalhe, 200) : ''), valor: dur(Number(p.ms) || 0), sev: 'info', obs: '' }); });
+        limpa.push({ item: 'Tempo trabalhado na revisão', valor: dur(Number(t.trabalhadoMs)), sev: 'info', obs: 'início ' + txt(t.inicio, 30) + ' · fim ' + txt(t.fim, 30) });
+      }
       const linkAss = await salvarAssinatura(b.assinatura, 'revisao', eq);
       const campos = {
         Title: eq, Assinatura: linkAss, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Plano: plano, Revisao: revisao, Horas: Number(b.horas) || 0,
