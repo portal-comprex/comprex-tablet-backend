@@ -12,8 +12,42 @@ const ENV_IDS = { itens: 'LISTA_ITENS_REVISAO_ID', lancamentos: 'LISTA_REVISOES_
 
 function criar(deps) {
   const salvarAssinatura = deps.salvarAssinatura || (async function () { return ''; });
-  const { graphGet, graphPost, SITE_ID, exigirOperadorLogado } = deps;
+  const { graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado } = deps;
   const cache = { listas: null, ids: {}, cols: {} };
+  const MAX_FOTOS = 15;
+  let driveId;
+
+  // Fotos da revisão vão para a biblioteca "FotosInspecao" (a mesma das assinaturas).
+  async function driveFotos() {
+    if (driveId) return driveId;
+    let id = process.env.DRIVE_FOTOS_INSPECAO_ID || null;
+    if (!id) {
+      const d = await graphGet('/sites/' + SITE_ID + '/lists?$select=id,displayName&$top=500');
+      const l = (d.value || []).find(function (x) { return norm(x.displayName) === 'fotosinspecao'; });
+      if (l) id = (await graphGet('/sites/' + SITE_ID + '/lists/' + l.id + '/drive?$select=id')).id;
+    }
+    driveId = id;
+    return id;
+  }
+  // Sobe todas as fotos ou falha: assim nenhuma foto se perde sem aviso (o tablet mantém o envio).
+  async function enviarFotos(fotos, equipamento) {
+    if (!fotos.length) return [];
+    const drive = await driveFotos();
+    if (!drive || !graphPut) throw erro(500, 'A biblioteca "FotosInspecao" não foi encontrada — as fotos não podem ser salvas.');
+    const agora = new Date(), mes = agora.toISOString().slice(0, 7), carimbo = agora.toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+    const pasta = String(equipamento).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40) || 'item';
+    const out = [];
+    for (let i = 0; i < fotos.length; i++) {
+      const m = /^data:image\/jpeg;base64,(.+)$/.exec(String((fotos[i] || {}).dados || ''));
+      const buf = m ? Buffer.from(m[1], 'base64') : null;
+      if (!buf || !buf.length || buf.length > 4 * 1024 * 1024) throw erro(400, 'A foto ' + (i + 1) + ' é inválida ou grande demais.');
+      const caminho = mes + '/revisoes/' + pasta + '/' + carimbo + '_' + (i + 1) + '.jpg';
+      const r = await graphPut('/drives/' + drive + '/root:/' + caminho.split('/').map(encodeURIComponent).join('/') + ':/content', buf, 'image/jpeg');
+      const legenda = txt(fotos[i].legenda, 300);
+      out.push({ item: 'Foto ' + (i + 1) + (legenda ? ' — ' + legenda : ''), valor: r.webUrl || caminho, sev: 'info', obs: '' });
+    }
+    return out;
+  }
 
   function norm(t) { return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase(); }
   function erro(status, msg) { const e = new Error(msg); e.status = status; return e; }
@@ -126,6 +160,10 @@ function criar(deps) {
       const defs = await colunas(id);
       const problema = resp.some(function (r) { return r && (r.sev === 'ru' || r.sev === 'at'); });
       const limpa = resp.map(function (r) { return { item: txt(r.item, 400), valor: txt(r.valor, 40), sev: txt(r.sev, 4), obs: txt(r.obs, 500) }; });
+      const fotos = Array.isArray(b.fotos) ? b.fotos : [];
+      if (fotos.length > MAX_FOTOS) throw erro(400, 'Máximo de ' + MAX_FOTOS + ' fotos por revisão.');
+      const linhasFotos = await enviarFotos(fotos, eq);
+      linhasFotos.forEach(function (l) { limpa.push(l); }); // o link não passa pelo corte de 40 caracteres das respostas
       const linkAss = await salvarAssinatura(b.assinatura, 'revisao', eq);
       const campos = {
         Title: eq, Assinatura: linkAss, Data: txt(b.data, 20), Mecanico: txt(sessao.nome, 120), Plano: plano, Revisao: revisao, Horas: Number(b.horas) || 0,
@@ -139,7 +177,7 @@ function criar(deps) {
         fields[def.name] = campos[L];
       });
       await graphPost('/sites/' + SITE_ID + '/lists/' + id + '/items', { fields: fields });
-      res.json({ ok: true });
+      res.json({ ok: true, fotos: linhasFotos.length });
     }));
   }
   return { registrar, carregarPlanos };
