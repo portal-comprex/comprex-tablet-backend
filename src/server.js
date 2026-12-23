@@ -999,7 +999,7 @@ require('./lib/checklistperfis').criar({ graphGet, graphPost, SITE_ID, exigirOpe
 
 // Inspeção de implemento (tesoura) feita pelo mecânico
 require('./lib/inspecaotesoura').criar({ graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar }).registrar(app);
-require('./lib/revisaopreventiva').criar({ graphGet, graphPost, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar }).registrar(app);
+require('./lib/revisaopreventiva').criar({ graphGet, graphPost, graphPut, SITE_ID, exigirOperadorLogado, salvarAssinatura: assinatura.salvar }).registrar(app);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
