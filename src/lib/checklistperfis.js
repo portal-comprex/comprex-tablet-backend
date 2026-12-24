@@ -213,6 +213,15 @@ function criar(deps) {
         resp.push({ item: 'Assinatura do mecânico — ' + txt(sessao.nome, 120), valor: linkAss, sev: 'info' });
         resp.push({ item: 'Assinatura do motorista que vai transportar — ' + motorista, valor: linkMot, sev: 'info' });
       }
+      // Fotos da saída: vão para a biblioteca de fotos e o link fica nas respostas do registro.
+      const fotos = liberacao && Array.isArray(b.fotos) ? b.fotos : [];
+      if (fotos.length > 15) throw erro(400, 'Máximo de 15 fotos.');
+      if (fotos.length && !deps.salvarFoto) throw erro(500, 'O servidor não está pronto para receber as fotos. Tente de novo em instantes.');
+      for (let i = 0; i < fotos.length; i++) {
+        const legenda = txt(fotos[i].legenda, 300);
+        const url = await deps.salvarFoto(fotos[i].dados, 'saidas', eq, i + 1);
+        resp.push({ item: 'Foto ' + (i + 1) + (legenda ? ' — ' + legenda : ''), valor: url, sev: 'info' });
+      }
       const perfilTxt = liberacao ? 'LIBERAÇÃO' + (b.perfil && b.perfil !== 'GERAL' ? ' — ' + b.perfil : '') : b.perfil;
       const campos = {
         Title: eq, Data: txt(b.data, 20), Operador: txt(sessao.nome, 120), Perfil: txt(perfilTxt, 120), Assinatura: linkAss, Implemento: txt(b.implemento, 60),
@@ -228,7 +237,7 @@ function criar(deps) {
         fields[def.name] = v;
       });
       await graphPost('/sites/' + SITE_ID + '/lists/' + c.id + '/items', { fields: fields });
-      res.json({ ok: true });
+      res.json({ ok: true, fotos: fotos.length });
     }));
   }
   return { registrar, carregarPerfis };
